@@ -21,12 +21,6 @@ pub fn init_tracing() {
     tracing_subscriber::fmt::init();
 }
 
-pub fn init_rustls() {
-    rustls::crypto::ring::default_provider()
-        .install_default()
-        .expect("Failed to install rustls crypto provider");
-}
-
 pub async fn metrics_server() -> eyre::Result<()> {
     info!("starting metrics server");
     let handle = PrometheusBuilder::new()

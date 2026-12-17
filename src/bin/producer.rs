@@ -1,19 +1,18 @@
 use clap::Parser;
-use eyre::eyre;
 use rand::rngs::StdRng;
 use rand::{Rng, RngCore, SeedableRng};
 use s2_sdk::{
     types::{
-        AppendInput, AppendRecord, AppendRecordBatch, BasinName, Header, MeteredBytes,
-        RECORD_BATCH_MAX, S2Config, S2Endpoints, StreamName,
+        AppendInput, AppendRecord, BasinName, BatchLimits, Header, S2Config, S2Endpoints,
+        StreamName,
     },
-    S2, S2Stream,
+    S2Stream, S2,
 };
 use std::time::Instant;
 use std::{env, ops::Range, time::Duration};
 use stress_stream::{
-    current_timestamp, init_rustls, init_tracing, metrics_server, BASIN_LABEL, METRICS_NAMESPACE,
-    STREAM_LABEL, TIMESTAMP_HEADER_NUM_BYTES,
+    current_timestamp, init_tracing, metrics_server, BASIN_LABEL, METRICS_NAMESPACE, STREAM_LABEL,
+    TIMESTAMP_HEADER_NUM_BYTES,
 };
 use tokio::task::JoinSet;
 use tracing::{error, info};
@@ -64,12 +63,12 @@ async fn append(
     basin_name: BasinName,
     stream_name: StreamName,
     client: S2Stream,
-    batch: AppendRecordBatch,
+    input: AppendInput,
     batch_num_bytes: u64,
 ) -> eyre::Result<()> {
     appends_counter(basin_name.to_string(), stream_name.to_string()).increment(1);
     let start = Instant::now();
-    let result = client.append(AppendInput::new(batch)).await;
+    let result = client.append(input).await;
     match result {
         Ok(output) => {
             append_latency_histogram(basin_name.to_string(), stream_name.to_string())
@@ -111,11 +110,11 @@ async fn produce_records(
                 "ts",
                 current_timestamp()?.to_be_bytes().to_vec(),
             )];
-            let record = AppendRecord::new(body)?.with_headers(headers)?;
+            let record = AppendRecord::new(body).with_headers(headers);
             let record_num_bytes = body_size + TIMESTAMP_HEADER_NUM_BYTES;
             let record_metered = record.metered_bytes();
-            if batch_metered_bytes + record_metered <= RECORD_BATCH_MAX.bytes
-                && records.len() < RECORD_BATCH_MAX.count
+            if batch_metered_bytes + record_metered <= BatchLimits::MAX.bytes
+                && records.len() < BatchLimits::MAX.records
             {
                 records.push(record);
                 batch_metered_bytes += record_metered;
@@ -129,12 +128,12 @@ async fn produce_records(
             }
         }
         if !records.is_empty() {
-            let batch = AppendRecordBatch::try_from_iter(records)?;
+            let input = AppendInput::from(records);
             task_set.spawn(append(
                 basin_name.clone(),
                 stream_name.clone(),
                 client.clone(),
-                batch,
+                input,
                 batch_num_bytes,
             ));
         }
@@ -151,7 +150,7 @@ async fn run_producer(
     batch_size: Range<u64>,
     record_body_size: Range<u64>,
 ) -> eyre::Result<()> {
-    let endpoints = S2Endpoints::from_env().map_err(|e| eyre!(e))?;
+    let endpoints = S2Endpoints::from_env()?;
     let config = S2Config::new(auth_token).with_endpoints(endpoints);
     let basin_name: BasinName = basin.parse()?;
     let stream_name: StreamName = stream.parse()?;
@@ -196,7 +195,6 @@ struct Args {
 #[tokio::main]
 async fn main() -> eyre::Result<()> {
     init_tracing();
-    init_rustls();
 
     let args = Args::parse();
     let auth_token = env::var("S2_ACCESS_TOKEN").expect("S2_ACCESS_TOKEN env var should be set");

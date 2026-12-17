@@ -1,14 +1,13 @@
 use clap::Parser;
 use eyre::eyre;
-use futures::StreamExt;
 use s2_sdk::{
-    types::{BasinName, ReadBatch, ReadFrom, ReadInput, ReadStart, S2Config, S2Endpoints, StreamName},
-    S2, S2Stream,
+    types::{BasinName, ReadBatch, ReadInput, ReadStart, S2Config, S2Endpoints, StreamName},
+    S2Stream, S2,
 };
 use std::env;
 use stress_stream::{
-    current_timestamp, init_rustls, init_tracing, metrics_server, BASIN_LABEL, METRICS_NAMESPACE,
-    STREAM_LABEL, TIMESTAMP_HEADER_NUM_BYTES,
+    current_timestamp, init_tracing, metrics_server, BASIN_LABEL, METRICS_NAMESPACE, STREAM_LABEL,
+    TIMESTAMP_HEADER_NUM_BYTES,
 };
 use tracing::{error, info};
 
@@ -59,8 +58,8 @@ async fn consume_records(
     start_seq_num: &mut u64,
 ) -> eyre::Result<()> {
     read_sessions_counter(basin_name.to_string(), stream_name.to_string()).increment(1);
-    let read_input = ReadInput::new().with_start(ReadStart::new().with_from(ReadFrom::SeqNum(*start_seq_num)));
-    let mut read_stream = client.read_session(read_input).await?;
+    let read_input = ReadInput::new(ReadStart::SeqNum(*start_seq_num));
+    let mut read_stream = client.read_batch_session(read_input)?;
     while let Some(result) = read_stream.next().await {
         let batch: ReadBatch = result?;
         let mut batch_num_bytes = 0;
@@ -86,7 +85,7 @@ async fn consume_records(
 }
 
 async fn run_consumer(auth_token: String, basin: String, stream: String) -> eyre::Result<()> {
-    let endpoints = S2Endpoints::from_env().map_err(|e| eyre!(e))?;
+    let endpoints = S2Endpoints::from_env()?;
     let config = S2Config::new(auth_token).with_endpoints(endpoints);
     let basin_name: BasinName = basin.parse()?;
     let stream_name: StreamName = stream.parse()?;
@@ -123,7 +122,6 @@ struct Args {
 #[tokio::main]
 async fn main() -> eyre::Result<()> {
     init_tracing();
-    init_rustls();
 
     let args = Args::parse();
     let auth_token = env::var("S2_ACCESS_TOKEN").expect("S2_ACCESS_TOKEN env var should be set");
